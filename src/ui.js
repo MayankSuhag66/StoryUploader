@@ -421,7 +421,7 @@
       out.push({ level: 'ok', title: `Keeps its ${aspectLabel(meta.width, meta.height)} shape`, sub: "Placed on a 9:16 frame, so it won't be stretched or cropped on phones." });
     }
     if (!vertical) {
-      out.push({ level: 'info', title: 'Prepared before upload', sub: `Rendering takes about ${Math.ceil(meta.duration)}s. It pauses if you switch tabs and resumes when you come back.` });
+      out.push({ level: 'info', title: 'Prepared before upload', sub: `Rendering takes about ${Math.ceil(meta.duration)}s. You can switch tabs while it works.` });
     }
     if (meta.duration > 60.05) {
       out.push({ level: 'warn', title: `Longer than 60 seconds (${formatDuration(meta.duration)})`, sub: 'Instagram may cut it short or reject it. Trimming to 60s is safest.' });

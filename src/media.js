@@ -139,14 +139,67 @@
 
   const RECORDER_TYPES = [
     'video/mp4;codecs=avc1.640028,mp4a.40.2',
-    'video/mp4;codecs=avc1.4d0028,mp4a.40.2',
     'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4;codecs=avc1.640028,opus',
+    'video/mp4;codecs=avc1,opus',
     'video/mp4',
   ];
 
-  function recorderType() {
+  // Waits on the audio clock, which background tabs don't throttle (setTimeout
+  // drops to once a second there).
+  const audioDelay = (audio, out, ms) =>
+    new Promise((resolve) => {
+      const o = audio.createOscillator();
+      o.onended = resolve;
+      o.connect(out);
+      o.start();
+      o.stop(audio.currentTime + ms / 1000);
+    });
+
+  // isTypeSupported() says yes to AAC even in browsers with no AAC encoder;
+  // the recorder then yields 0 bytes, which Instagram rejects ("Content-Length
+  // has invalid value"). Record a few test frames to find a type that works.
+  async function recordsData(mimeType, audio) {
+    const canvas = document.createElement('canvas');
+    canvas.width = STORY_W;
+    canvas.height = STORY_H;
+    const ctx = canvas.getContext('2d');
+    const [track] = canvas.captureStream(0).getVideoTracks();
+    const sink = audio.createMediaStreamDestination();
+    const tone = audio.createOscillator();
+    tone.connect(sink);
+    tone.start();
+    const stream = new MediaStream([track, ...sink.stream.getAudioTracks()]);
+    let bytes = 0;
+    let failed = false;
+    try {
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recorder.ondataavailable = (e) => (bytes += e.data.size);
+      recorder.onerror = () => (failed = true);
+      const stopped = new Promise((r) => (recorder.onstop = r));
+      recorder.start(100);
+      for (let i = 1; i <= 5; i++) {
+        ctx.fillRect(0, 0, i * 200, STORY_H);
+        track.requestFrame();
+        await audioDelay(audio, sink, 40);
+      }
+      if (recorder.state !== 'inactive') recorder.stop();
+      await Promise.race([stopped, audioDelay(audio, sink, 2000)]);
+    } catch {
+      failed = true;
+    } finally {
+      tone.stop();
+      stream.getTracks().forEach((t) => t.stop());
+    }
+    return !failed && bytes > 0;
+  }
+
+  async function recorderType(audio) {
     if (typeof MediaRecorder === 'undefined') return null;
-    return RECORDER_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || null;
+    for (const t of RECORDER_TYPES) {
+      if (MediaRecorder.isTypeSupported(t) && (await recordsData(t, audio))) return t;
+    }
+    return null;
   }
 
   // Re-records a video onto a 9:16 frame (1080×1920) with the chosen framing,
@@ -155,7 +208,7 @@
   // Plays in real time, so it takes about as long as the video itself.
   // `audio` is an AudioContext created during the user's click (autoplay rules).
   async function composeVideo(file, { fit, focus, audio, onProgress }) {
-    const mimeType = recorderType();
+    const mimeType = await recorderType(audio);
     if (!mimeType) {
       throw new Error("Your browser can't record MP4 video. Update Brave and try again.");
     }
@@ -168,7 +221,7 @@
     canvas.width = STORY_W;
     canvas.height = STORY_H;
 
-    let onVisibility = null;
+    let ticker = null;
     try {
       const meta = await probeVideo(video, url);
 
@@ -200,33 +253,38 @@
       });
 
       let frameHandle = 0;
-      const draw = () => {
+      let lastDraw = 0;
+      let lastCallback = 0;
+      const drawFrame = () => {
+        lastDraw = performance.now();
         renderStory(canvas, video, fit, focus, { fast: true });
         videoTrack.requestFrame();
         onProgress(Math.min(1, video.currentTime / meta.duration));
+      };
+      const draw = () => {
+        lastCallback = performance.now();
+        drawFrame();
         frameHandle = video.requestVideoFrameCallback(draw);
       };
       frameHandle = video.requestVideoFrameCallback(draw);
 
-      let fail;
+      // Background or covered tabs stop requestVideoFrameCallback while the
+      // video keeps playing. Audio callbacks aren't throttled, so when frame
+      // callbacks stall they keep drawing at ~30fps instead. Takes over the
+      // moment the tab hides; a long stall threshold showed up as a freeze.
+      // shortcut: ScriptProcessorNode is deprecated, move to AudioWorklet if it's removed.
+      ticker = audio.createScriptProcessor(512, 1, 1);
+      ticker.onaudioprocess = () => {
+        const now = performance.now();
+        const stalled = document.hidden || now - lastCallback > 70;
+        if (!video.paused && stalled && now - lastDraw >= 33) drawFrame();
+      };
+      ticker.connect(sink);
+
       const ended = new Promise((resolve, reject) => {
-        fail = reject;
         video.onended = resolve;
         video.onerror = () => reject(new Error('The video stopped playing while it was being prepared.'));
       });
-
-      // Background tabs stop delivering frames while audio keeps going, which
-      // froze the recording. Pause both until the tab is visible again.
-      onVisibility = () => {
-        if (document.hidden) {
-          video.pause();
-          if (recorder.state === 'recording') recorder.pause();
-        } else if (recorder.state === 'paused') {
-          recorder.resume();
-          video.play().catch(fail);
-        }
-      };
-      document.addEventListener('visibilitychange', onVisibility);
 
       recorder.start(1000);
       await video.play();
@@ -237,13 +295,14 @@
       stream.getTracks().forEach((t) => t.stop());
 
       const blob = new Blob(chunks, { type: 'video/mp4' });
+      if (!blob.size) throw new Error("Your browser couldn't record the video. Try exporting it as a 9:16 MP4 instead.");
       return {
         file: blob,
         cover,
         meta: { width: STORY_W, height: STORY_H, durationMs: Math.round(meta.duration * 1000) },
       };
     } finally {
-      if (onVisibility) document.removeEventListener('visibilitychange', onVisibility);
+      if (ticker) ticker.disconnect();
       video.pause();
       video.removeAttribute('src');
       video.load();

@@ -18,7 +18,7 @@ A Brave/Chrome extension that adds an **Upload story** button to instagram.com, 
   - **Fill**: crops the photo to fill the screen. Drag the preview to change the crop, and double-click to re-center it.
   - **Blur**: shows the whole photo over a blurred copy of itself.
   - **Black**: shows the whole photo on a black background.
-- **Videos** that are already 9:16 upload unchanged. Square or landscape videos are re-rendered onto a 9:16 frame (Fill, Blur or Black, same as photos) so they keep their shape on phones. This plays the video once in real time, so keep the tab in front. Keep videos to 60 seconds or less. Click the preview's speaker icon to hear the audio.
+- **Videos** that are already 9:16 upload unchanged. Square or landscape videos are re-rendered onto a 9:16 frame (Fill, Blur or Black, same as photos) so they keep their shape on phones. This plays the video once in real time (switching tabs is fine). Keep videos to 60 seconds or less. Click the preview's speaker icon to hear the audio.
 - The checks panel flags anything Instagram is likely to reject before you upload.
 
 ## Files
